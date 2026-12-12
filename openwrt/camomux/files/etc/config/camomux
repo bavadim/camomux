@@ -1,0 +1,11 @@
+config settings 'main'
+    option enabled '1'
+    option routing 'auto'
+    option tun 'cmvpn0'
+    option lan 'br-lan'
+    option dns_port '1053'
+    option strategy 'ipv4_only'
+    # Select a gateway by its section name to activate the service.
+    # option gateway 'example'
+    # list bypass 'example.org'
+    # list bypass '*.example.org'

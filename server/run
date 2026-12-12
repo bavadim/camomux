@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Run on a Docker host. The server env and both PEM files must already exist.
+set -euo pipefail
+dir=${CM_DIR:-/etc/camomux}
+for file in server.env fullchain.pem privkey.pem; do test -s "$dir/$file" || { echo "Missing $file" >&2; exit 1; }; done
+exec docker run -d --name "${CM_NAME:-camomux}" --restart unless-stopped \
+    --user "${CM_USER:-65534:65534}" --cap-drop ALL --security-opt no-new-privileges \
+    --read-only --tmpfs /tmp:rw,noexec,nosuid,size=32m,mode=1777 \
+    --log-opt max-size=5m --log-opt max-file=2 \
+    --mount "type=bind,src=$dir/fullchain.pem,dst=/tls/fullchain.pem,readonly" \
+    --mount "type=bind,src=$dir/privkey.pem,dst=/tls/privkey.pem,readonly" \
+    --env-file "$dir/server.env" \
+    -p "${VLESS_PORT:-443}:9443/tcp" -p "${TROJAN_PORT:-8443}:8443/tcp" -p "${SS_PORT:-22002}:22002/tcp" \
+    "${CM_IMAGE:-camomux:dev}"

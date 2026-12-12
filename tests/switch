@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# The physical lab permits only the server. Direct mode must start, but Internet access must fail.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $(cat .lab/mode) = vlan ]]
+lab/vm ssh 'sh -se' <<'GUEST'
+test "$(uci get system.@system[0].hostname)" = camomux-lab
+test -z "$(uci changes camomux)"
+trap 'uci revert camomux; /etc/init.d/camomux reload' EXIT
+uci set camomux.main.bypass="bad/name"
+if /etc/init.d/camomux check >/dev/null 2>&1; then exit 1; fi
+uci set camomux.main.bypass="*.example.org,example.com"
+uci set camomux.main.enabled=0
+/etc/init.d/camomux reload
+sleep 3
+/etc/init.d/camomux status
+test "$(jsonfilter -i /var/run/camomux/config.json -e '@.route.final')" = direct
+ip link show cm-test0 >/dev/null
+if ip netns exec cm4 curl -qs --noproxy '*' --max-time 4 https://1.1.1.1/ >/dev/null; then
+    echo 'Unexpected direct access outside lab VLAN' >&2
+    exit 1
+fi
+echo 'Direct mode running; lab VLAN still blocks direct Internet access'
+GUEST
+sleep 2
+tests/tunnel

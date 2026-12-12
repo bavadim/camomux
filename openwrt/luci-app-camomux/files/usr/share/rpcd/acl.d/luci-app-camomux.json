@@ -1,0 +1,7 @@
+{
+  "luci-app-camomux": {
+    "description": "Manage VPN profiles and credentials",
+    "read": { "uci": [ "camomux" ] },
+    "write": { "uci": [ "camomux" ] }
+  }
+}

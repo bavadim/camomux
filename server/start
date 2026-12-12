@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+if [[ ${1:-} == health ]]; then
+    for port in 9443 8443 22002 18444 18080 18446; do
+        (exec 3<>/dev/tcp/127.0.0.1/"$port") || exit 1
+    done
+    exit 0
+fi
+: "${VLESS_UUID:?}" "${VLESS_SNI:?}" "${REALITY_PRIVATE_KEY:?}" "${SHORT_ID:?}" "${TROJAN_PASSWORD:?}" "${SS_PASSWORD:?}"
+[[ ${#TROJAN_PASSWORD} -ge 20 && ${#SS_PASSWORD} -ge 20 ]] || { echo 'Passwords require at least 20 characters' >&2; exit 1; }
+jq -n -f /opt/config.jq >/tmp/config.json
+unset VLESS_UUID VLESS_SNI REALITY_PRIVATE_KEY SHORT_ID SS_PASSWORD TROJAN_PASSWORD
+sing-box check -c /tmp/config.json
+caddy run --config /opt/Caddyfile --adapter caddyfile &
+obfs-server -s 0.0.0.0 -p 22002 -r 127.0.0.1:18446 --obfs tls &
+sing-box run -c /tmp/config.json &
+# Stop the container on any child exit so Docker can restart the complete set.
+wait -n || exit 1
+exit 1

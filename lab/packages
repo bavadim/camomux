@@ -33,7 +33,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Feed) as feed:
         trap 'rm -f "$repos"' EXIT
         sed -n 's|^https://downloads\.openwrt\.org/releases/25\.12\.6/|http://127.0.0.1:18777/|p' \
             /etc/apk/repositories.d/distfeeds.list | grep -Ev '/(routing|telephony|video)/' > "$repos"
-        apk --repositories-file "$repos" --no-cache add sing-box curl ip-full tcpdump-mini kmod-tun
+        apk --repositories-file "$repos" --no-cache add sing-box curl ip-full tcpdump-mini kmod-tun kmod-veth bind-dig kmod-jool-netfilter jool-tools-netfilter unbound-daemon
         sing-box version
     """
     raise SystemExit(subprocess.call(["lab/vm", "feed", str(feed.server_port), command]))

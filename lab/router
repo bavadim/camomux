@@ -3,6 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source lab/local.env
+ports=( "${VLESS_PORT:-443}" "${TROJAN_PORT:-8443}" "${SS_PORT:-22002}" )
+for n in "${ports[@]}"; do
+    [[ $n =~ ^[1-9][0-9]{0,4}$ && $n -le 65535 ]] || { echo "Invalid TCP port" >&2; exit 1; }
+done
 case "${1:-}" in
     up|status|confirm|down) ;;
     *) echo 'Usage: lab/router up | status | confirm | down' >&2; exit 2 ;;
@@ -11,4 +15,4 @@ esac
 [[ "$GATEWAY" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
 opts=(-T -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ConnectTimeout=8)
 if [[ -n ${ROUTER_IP:-} ]]; then opts+=(-o "HostName=$ROUTER_IP"); fi
-exec ssh "${opts[@]}" "$ROUTER" "sudo -n sh -s -- $1 $PORT $GATEWAY" < lab/router-net
+exec ssh "${opts[@]}" "$ROUTER" "sudo -n sh -s -- $1 $PORT $GATEWAY ${ports[*]}" < lab/router-net

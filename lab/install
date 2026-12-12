@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# This helper can only install on the isolated VM.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+(cd dist && sha256sum -c SHA256SUMS)
+(cd dist && tar -cf - *.apk camomux.pem) | lab/vm ssh '
+    set -eu
+    test "$(uci get system.@system[0].hostname)" = camomux-lab
+    dir=$(mktemp -d)
+    cd "$dir"
+    trap '\''cd /; rm -rf "$dir"'\'' EXIT
+    tar -xf -
+    mkdir keys
+    mv camomux.pem keys/
+    apk --keys-dir "$dir/keys" verify ./*.apk
+    apk --keys-dir "$dir/keys" --no-network --repositories-file /dev/null add --upgrade ./*.apk
+    /etc/init.d/camomux enable
+    /etc/init.d/rpcd reload
+    rm -f /tmp/luci-indexcache*
+'

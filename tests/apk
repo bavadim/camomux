@@ -14,12 +14,13 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=camomux-build-test
 PKG_VERSION:=1
 PKG_RELEASE:=1
-PKGARCH:=all
+
 
 include $(INCLUDE_DIR)/package.mk
 
 define Package/camomux-build-test
   SECTION:=utils
+  PKGARCH:=all
   CATEGORY:=Utilities
   TITLE:=CamoMux SDK test
 endef

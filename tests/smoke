@@ -17,8 +17,8 @@ if [[ $mode == vlan ]]; then
     lab/vm ssh 'ping -c1 -W2 192.168.77.2 >/dev/null && ping -c1 -W2 10.77.0.1 >/dev/null'
     lab/router status
     # Test the TCP connection only. A successful handshake does not prove a working VPN.
-    lab/vm ssh "curl -s --max-time 6 --connect-timeout 4 -o /dev/null -w '%{time_connect}' https://$GATEWAY/ || :" |
-        awk '$1 > 0 {ok=1} END {exit !ok}' || { echo 'gateway TCP/443 unavailable' >&2; exit 1; }
+    lab/vm ssh "curl -s --max-time 6 --connect-timeout 4 -o /dev/null -w '%{time_connect}' https://$GATEWAY:${VLESS_PORT:-443}/ || :" |
+        awk '$1 > 0 {ok=1} END {exit !ok}' || { echo 'gateway TCP unavailable' >&2; exit 1; }
     lab/vm ssh "curl -s --max-time 3 -o /dev/null -w '%{time_connect}' https://1.1.1.1/ || :" |
         awk '$1 == "0.000000" {ok=1} END {exit !ok}' || { echo 'Check direct access restrictions' >&2; exit 1; }
 fi

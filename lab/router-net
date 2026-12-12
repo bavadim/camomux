@@ -6,6 +6,7 @@ dir=/tmp/camomux-lab
 link=cm-test
 port=$2
 dest=$3
+ports="$4, $5, $6"
 
 status() {
     ip -4 addr show dev "$link"
@@ -66,7 +67,7 @@ insert rule inet fw4 input iifname "$link" counter drop comment "camomux-lab"
 insert rule inet fw4 input iifname "$link" ip saddr { 10.77.0.2, 10.77.0.3 } ip daddr 10.77.0.1 icmp type echo-request counter accept comment "camomux-lab"
 insert rule inet fw4 forward iifname "$link" counter drop comment "camomux-lab"
 insert rule inet fw4 forward oifname "$link" ct state != { established, related } counter drop comment "camomux-lab"
-insert rule inet fw4 forward iifname "$link" oifname "$wan" ether saddr 52:54:00:77:00:33 ip saddr 10.77.0.3 ip daddr $dest tcp dport { 443, 8443, 22002 } counter accept comment "camomux-lab"
+insert rule inet fw4 forward iifname "$link" oifname "$wan" ether saddr 52:54:00:77:00:33 ip saddr 10.77.0.3 ip daddr $dest tcp dport { $ports } counter accept comment "camomux-lab"
 EOF
 nft -c -f "$dir/rules"
 nft -f "$dir/rules"

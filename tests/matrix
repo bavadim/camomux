@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Requires the three local lab profile names. Always return to the original profile.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $(cat .lab/mode) == vlan ]]
+old=$(lab/vm ssh 'test "$(uci get system.@system[0].hostname)" = camomux-lab && uci get camomux.main.gateway')
+[[ $old =~ ^[a-zA-Z0-9_]+$ ]]
+select_profile() {
+    lab/vm ssh "set -e; uci set camomux.main.gateway=$1; uci commit camomux; /etc/init.d/camomux reload"
+    sleep 2
+}
+trap 'select_profile "$old"' EXIT
+for name in primary backup alternate; do
+    echo "Testing $name"
+    select_profile "$name"
+    lab/vm ssh 'set -e; cfg=/var/run/camomux/config.json
+        name=$(uci get camomux.main.gateway)
+        proto=$(uci get "camomux.$name.protocol")
+        test "$(jsonfilter -i "$cfg" -e "@.outbounds[1].type")" = "$proto"
+        echo "$proto profile active"'
+    tests/tunnel
+done
+lab/vm ssh 'set -e; /etc/init.d/camomux stop; sleep 2
+    if ip netns exec cm4 curl -qsS --noproxy "*" --max-time 4 https://1.1.1.1/ >/dev/null 2>&1; then
+        echo "Unexpected direct connection" >&2; exit 1
+    fi
+    ip route get 1.1.1.1 from 192.168.77.4 iif br-lan >/dev/null 2>&1 && exit 1
+    echo "Fail-closed route OK"
+    /etc/init.d/camomux start'
+select_profile "$old"
+trap - EXIT
+tests/tunnel

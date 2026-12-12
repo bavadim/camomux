@@ -6,3 +6,15 @@
 *.qcow2
 *.img
 __pycache__/
+*.env
+*.crt
+*.pfx
+*.log
+*.apk
+*.vault
+/dist/
+/private/
+/secrets/
+*.local
+.env.*
+!.env.example

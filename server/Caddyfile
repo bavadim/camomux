@@ -1,0 +1,13 @@
+{
+    admin off
+    auto_https off
+}
+http://:18080 {
+    bind 127.0.0.1
+    respond "OK" 200
+}
+https://:18444 {
+    bind 127.0.0.1
+    tls /tls/fullchain.pem /tls/privkey.pem
+    respond "OK" 200
+}

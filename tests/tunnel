@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# No proxy environment or management SOCKS. Exercise the forwarding path end to end.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source lab/local.env
+[[ $(cat .lab/mode) = vlan && "$GATEWAY" =~ ^[0-9.]+$ ]]
+lab/vm ssh "sh -se -- $GATEWAY" <<'GUEST'
+test "$(uci get system.@system[0].hostname)" = camomux-lab
+expected=$1
+for n in 1 2 3 4 5 6 7 8; do
+    ip -4 route show table 771 | grep -q '^default dev cm-test0' && break
+    sleep 1
+done
+fetch() {
+    local ns=$1 actual
+    shift
+    actual=$(ip netns exec "$ns" curl -q --noproxy '*' -fsS --connect-timeout 8 --max-time 18 "$@" |
+        sed -n 's/^ip=//p')
+    test "$actual" = "$expected" || { echo "Unexpected exit or connection failure ($ns)" >&2; return 1; }
+}
+fetch cm4 https://1.1.1.1/cdn-cgi/trace
+echo 'IPv4 client exit OK'
+answer=$(ip netns exec cm6 dig @fd77:3903::1 AAAA one.one.one.one +time=7 +tries=1 +short |
+    sed -n '/^64:ff9b::[0-9a-f:]*$/p' | head -1)
+test -n "$answer" || { echo 'DNS64 failed' >&2; exit 1; }
+fetch cm6 -6 --resolve "one.one.one.one:443:[$answer]" https://one.one.one.one/cdn-cgi/trace
+echo 'IPv6-only client DNS64, NAT64 and exit OK'
+GUEST
