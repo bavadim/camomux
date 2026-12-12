@@ -16,10 +16,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: |
+      - name: Check server and OpenWrt sources
+        run: |
+          bash -n server/run
+          bash -n server/start
+          sh -n openwrt/camomux/etc/init.d/camomux
+          node --check openwrt/luci-app-camomux/www/luci-static/resources/view/camomux.js
+          jq -e . openwrt/luci-app-camomux/usr/share/*/*/*.json >/dev/null
+          jq -n -f server/config.jq >/dev/null
+      - name: Build and sign OpenWrt packages
+        run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends build-essential file gawk gettext libncurses-dev libssl-dev python3-setuptools rsync unzip zstd
-          make check build
+          .github/build-apk
       - name: Build server and verify required executables
         run: |
           docker build -t camomux:dev \

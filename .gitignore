@@ -1,6 +1,7 @@
 /.lab/
 /.env
-/lab/local.env
+/lab/
+/tests/
 *.key
 *.pem
 *.qcow2

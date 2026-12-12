@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+sdk=$(mktemp -d)
+trap 'rm -rf "$sdk"' EXIT
+url=https://downloads.openwrt.org/releases/25.12.6/targets/x86/64/openwrt-sdk-25.12.6-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+sha=1864152619092e781fa36a401960c8e9ae42d6a364c44ee5f0b197ca5f3c0fcc
+curl -fsSL --retry 3 "$url" -o "$sdk/sdk.tar.zst"
+echo "$sha  $sdk/sdk.tar.zst" | sha256sum -c -
+tar --zstd -xf "$sdk/sdk.tar.zst" --strip-components=1 -C "$sdk"
+
+cp -R openwrt "$sdk/package/camomux"
+printf '%s\n' '# CONFIG_ALL is not set' '# CONFIG_ALL_KMODS is not set' \
+    '# CONFIG_ALL_NONSHARED is not set' >"$sdk/.config"
+make -C "$sdk" defconfig
+make -C "$sdk" CONFIG_PACKAGE_camomux=m CONFIG_PACKAGE_luci-app-camomux=m package/camomux/compile
+
+mkdir -p dist
+openssl genrsa -out "$sdk/sign.key" 3072
+openssl rsa -in "$sdk/sign.key" -pubout -out dist/camomux.pem
+apk="$sdk/staging_dir/host/bin/apk"
+for name in camomux luci-app-camomux; do
+    files=("$sdk"/bin/packages/*/base/"$name"-[0-9]*.apk)
+    [[ ${#files[@]} == 1 ]]
+    file=dist/${files[0]##*/}
+    cp "${files[0]}" "$file"
+    "$apk" adbdump "$file" | grep 'arch: noarch'
+    "$apk" adbsign --allow-untrusted --sign-key "$sdk/sign.key" "$file"
+done
+"$apk" --keys-dir "$PWD/dist" verify dist/*.apk
+(cd dist && sha256sum *.apk camomux.pem >SHA256SUMS)

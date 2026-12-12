@@ -1,178 +1,77 @@
 # CamoMux
 
-Два пакета OpenWrt, один серверный контейнер и изолированный стенд для разработки.
+Один контейнер на VPS и VPN для всей домашней сети через OpenWrt. В LuCI можно переключать VLESS REALITY, Trojan и Shadowsocks, отключать VPN и задавать домены для прямого доступа.
 
-* `camomux` читает `/etc/config/camomux`, собирает JSON для sing-box, проверяет его и запускает службу через procd.
-* `luci-app-camomux` добавляет страницу **Network → CamoMux**. Здесь выбирают шлюз, настраивают профили, переключают VPN и импортируют список прямых подключений. При управлении через SSH достаточно пакета `camomux`.
-* Сервер одновременно обслуживает VLESS REALITY, Trojan и Shadowsocks. На роутере выбирается один активный профиль. Переключение ручное.
+## 1. Сервер
 
-Кнопки и индикаторы конкретной платы, DNS64, NAT64 и маршрутизация оверлейных сетей остаются в конфигурации площадки. Управление идёт через UCI. Интерфейсы REST и Clash не требуются.
+Нужны Linux **amd64**, [Docker](https://docs.docker.com/engine/install/), `curl`, `openssl`, домен с A-записью на VPS и [сертификат TLS](https://certbot.eff.org/instructions). По умолчанию контейнер занимает TCP-порты 443, 8443 и 22002.
 
-## Сервер
+Замените `vpn.example.org` своим доменом и выполните блок один раз в Bash от root. Он скопирует сертификат Certbot, создаст ключи и пароли и запустит [образ CamoMux](https://github.com/users/bavadim/packages/container/package/camomux).
 
-Образ рассчитан на Linux amd64. Docker запускает sing-box, Caddy и obfs-server без дополнительных capabilities. При выходе любой службы контейнер завершается, действует политика перезапуска Docker.
-
-```sh
+```bash
+(
+set -eu
+umask 077
+domain=vpn.example.org
 image=ghcr.io/bavadim/camomux:0.1.1
-docker pull "$image"
-sudo install -d -m 700 /etc/camomux
-sudo install -m 600 server/server.env.example /etc/camomux/server.env
-sudoedit /etc/camomux/server.env
+mkdir -m 700 /etc/camomux
+cd /etc/camomux
+curl -fsSLo run https://raw.githubusercontent.com/bavadim/camomux/v0.1.1/server/run
+echo '96a88b20f856c7c1d2d497aa44583f1b6755d393e4bbf879122ccf272e4705a6  run' | sha256sum -c -
+install -m 640 -g 65534 /etc/letsencrypt/live/"$domain"/{fullchain,privkey}.pem .
+
+generate() { docker run --rm --entrypoint sing-box "$image" generate "$1"; }
+pair=$(generate reality-keypair)
+echo "$pair" | awk '/^PublicKey:/ {print $2}' > public.key
+cat > server.env <<EOF
+VLESS_SNI=$domain
+VLESS_UUID=$(generate uuid)
+REALITY_PRIVATE_KEY=$(echo "$pair" | awk '/^PrivateKey:/ {print $2}')
+SHORT_ID=$(openssl rand -hex 8)
+TROJAN_PASSWORD=$(openssl rand -hex 32)
+SS_PASSWORD=$(openssl rand -hex 32)
+EOF
+CM_IMAGE="$image" bash run
+)
 ```
 
-Команда `install` предназначена для первого запуска и перезапишет существующий файл. Для каждого сервера создай свои параметры. Закрытый ключ REALITY остаётся на сервере.
+Через 30 секунд команда `docker inspect -f '{{.State.Health.Status}}' camomux` должна вернуть `healthy`. Разрешите вход на выбранный TCP-порт в файрволе VPS. После продления сертификата обновите оба PEM-файла в `/etc/camomux` и пересоздайте контейнер с прежним `server.env`.
+
+## 2. Роутер
+
+На OpenWrt 25.12 с LuCI подключитесь по SSH как root. Команды установят [два APK из релиза](https://github.com/bavadim/camomux/releases/tag/v0.1.1) — службу и страницу LuCI.
 
 ```sh
-docker run --rm --entrypoint sing-box "$image" generate reality-keypair
-docker run --rm --entrypoint sing-box "$image" generate uuid
-openssl rand -hex 8
-openssl rand -hex 32  # отдельно для каждого пароля
-```
-
-Задай имя сервера в `VLESS_SNI`. Помести цепочку сертификата и ключ TLS в
-`/etc/camomux/fullchain.pem` и `/etc/camomux/privkey.pem`. Контейнеру требуется
-доступ на чтение к обоим файлам. Можно установить группу выделенного пользователя
-и режим 0640 для ключа, указав его UID и GID в `CM_USER`.
-После замены сертификата пересоздай контейнер. Ограничь доступ к Docker и файлу
-окружения, поскольку администратор Docker может прочитать секреты контейнера.
-
-```sh
-sudo env CM_IMAGE="$image" server/run
-sudo docker inspect --format '{{.State.Health.Status}}' camomux
-```
-
-Перед запуском проверь доступность портов и сетевую политику Docker. По умолчанию порты публикуются на всех адресах. В `VLESS_PORT`, `TROJAN_PORT` и `SS_PORT` можно передать `IP:порт` для привязки к конкретному IPv4. `CM_DIR`, `CM_IMAGE` и `CM_NAME` переопределяют каталог файлов, имя образа и имя контейнера.
-Для локальной разработки собери образ командой `docker build -t camomux:dev server`. Его использует `server/run` без `CM_IMAGE`.
-
-Для нативного исходящего IPv6 нужен маршрут на хосте и IPv6 внутри контейнера.
-Если стандартный bridge даёт только IPv4, подключи к работающему контейнеру
-дополнительную сеть. Создай её один раз и повторяй подключение после пересоздания контейнера.
-
-```sh
-sudo docker network create --ipv6 camomux-dual
-sudo docker network connect camomux-dual camomux
-```
-
-Для проверки включи `TEST_IPV6=1` в `lab/local.env`. Команды `make tunnel` и
-`make matrix` дополнительно проверят HTTPS по реальному IPv6-адресу.
-Успешная проверка NAT64 сама по себе подтверждает только выход в IPv4.
-
-| Профиль | Порт TCP по умолчанию | Что указать на клиенте помимо IP и порта |
-|---|---|---|
-| VLESS | 443 | SNI, UUID, публичный ключ REALITY, short ID |
-| Trojan | 8443 | Имя из сертификата TLS, пароль, при необходимости SHA-256 SPKI в Base64 |
-| Shadowsocks | 22002 | Имя сервера и пароль для AES-256-GCM |
-
-## OpenWrt
-
-Проверено на OpenWrt 25.12.6, sing-box 1.13.21, x86/64 и arm64. Оба APK имеют архитектуру `noarch`. Нужны sing-box, kmod-tun и ucode с модулем UCI. Для веб-интерфейса потребуется LuCI. Поддержка `obfs-local` встроена в [клиент sing-box](https://sing-box.sagernet.org/configuration/outbound/shadowsocks/).
-
-Скачай оба APK, открытый ключ `camomux.pem` и `SHA256SUMS` из [одного выпуска](https://github.com/bavadim/camomux/releases/latest) или собери их командой `make build` в `dist/`.
-Проверь происхождение открытого ключа, перенеси файлы на роутер по доверенному каналу и выполни команды в каталоге с ними. Если нужен только основной пакет, в команде `add` укажи `./camomux-*.apk`.
-
-```sh
+(
+set -e
+apk update
+apk add sing-box kmod-tun ucode ucode-mod-uci luci-base
+cd "$(mktemp -d)"
+url=https://github.com/bavadim/camomux/releases/download/v0.1.1
+for f in camomux-0.1.1-r1.apk luci-app-camomux-0.1.1-r1.apk camomux.pem SHA256SUMS; do
+    wget -q "$url/$f"
+done
+echo '3ee7f8f0140acc7b0c587698801ce2b076d5e3ec77990caf8ad94bc9c3eb63c8  camomux.pem' | sha256sum -c -
 sha256sum -c SHA256SUMS
-mkdir -p keys
-cp camomux.pem keys/
-apk --keys-dir "$PWD/keys" verify ./*.apk
-apk --keys-dir "$PWD/keys" add ./*.apk
-```
-
-Предварительно установи зависимости из штатных репозиториев OpenWrt.
-Сервис остаётся без профиля до первого выбора шлюза. Администраторы,
-получившие ACL `luci-app-camomux`, могут читать пароли профилей.
-
-В LuCI добавь именованный профиль, сохрани его, затем выбери в **Active profile**.
-Шаблон для ручной настройки находится в [lab/profile.example](lab/profile.example).
-В нём указан внешний режим специально для стенда.
-
-* `routing=auto` включает автоматические маршруты sing-box для входящего устройства `lan`. Сначала проверь этот режим на отдельном сегменте. При остановке процесса поведение зависит от основной маршрутизации и firewall.
-* `routing=external` оставляет маршруты и защиту от прямого выхода под управлением площадки. Укажи согласованное имя TUN. На действующей сети проверь конфликты служб, имён интерфейсов, адресов и локальных портов. Два процесса не должны одновременно открывать один TUN.
-* `enabled=0` явно переводит трафик на прямое соединение через WAN. Остановка службы отдельно от этого переключателя может оставить сеть без интернета.
-* `dns_port` задаёт локальный DNS-вход на loopback. `local_port` при наличии включает локальный mixed-прокси. Роутер не меняет конфигурацию системного DNS автоматически.
-* Список обходов принимает точные имена и маски вида `*.example.org`. Импорт CSV заменяет список. Правила требуют известного домена. При обращениях по IP или зашифрованном имени совпадение не гарантируется.
-
-```sh
-chmod 600 /etc/config/camomux
-/etc/init.d/camomux check
+apk --keys-dir "$PWD" --no-network --repositories-file /dev/null add ./*.apk
 /etc/init.d/camomux enable
-/etc/init.d/camomux reload
-/etc/init.d/camomux status
+/etc/init.d/camomux start
+/etc/init.d/rpcd reload
+)
 ```
 
-На рабочей сети предусмотрите независимый путь управления и таймер возврата на предыдущую службу до смены маршрутов.
+## 3. Подключение
 
-## Разработка
+В **Network → CamoMux → Gateways** добавьте профиль `home`. Укажите IP сервера, например `203.0.113.10`, и свой домен в **Server name**. Значения для выбранного протокола возьмите на VPS из `/etc/camomux/`.
 
-Нужны Linux x86-64 с KVM, пользовательский systemd, OpenSSH, QEMU, qemu-img,
-curl, Python 3, OpenSSL, util-linux, e2fsprogs, zstd, make, rsync и зависимости OpenWrt SDK.
-`make check` также использует Node.js и jq. Образ и SDK берутся из
-[OpenWrt 25.12.6](https://downloads.openwrt.org/releases/25.12.6/targets/x86/64/) с проверкой SHA-256.
+| Протокол | TCP | Что указать в LuCI |
+|---|---:|---|
+| VLESS REALITY | 443 | UUID из `VLESS_UUID`, публичный ключ из `public.key`, Short ID из `SHORT_ID` |
+| Trojan | 8443 | Пароль из `TROJAN_PASSWORD` |
+| Shadowsocks | 22002 | Пароль из `SS_PASSWORD` |
 
-```sh
-make check
-make local   # отдельная VM, без доступа к физическому роутеру
-make smoke
-make test-apk  # проверка подписей, установки и удаления во временном каталоге гостя
-make ssh
-make down
-```
+Переменные хранятся в [`server.env`](server/server.env.example). Закрытый ключ REALITY оставьте на сервере.
 
-Локальная LuCI доступна на [127.0.0.1:8477](https://127.0.0.1:8477/).
-Имя пользователя `root`, пароль хранится в `.lab/luci-password`.
-Сертификат самоподписанный. В гостя пакеты OpenWrt поступают через временный
-SSH-канал с проверкой подписей. `make reset` после `make down` архивирует
-предыдущий диск в `.lab/saved.*`.
+Сохраните профиль, выберите `home` в **Active profile** и включите **Use VPN**. Для обычной LAN оставьте **Automatic** и `br-lan`. Нажмите **Save & Apply**.
 
-### Тест с настоящим сервером
-
-В проводном режиме гостю выделен VLAN 3903. На хосте нужны iproute2, nftables,
-sudo и Ethernet с поддержкой тегированных кадров. На отдельном роутере OpenWrt
-нужен SSH с проверенным ключом хоста и возможностью выполнить `sudo -n sh`.
-Скрипт `lab/router-net` рассчитан на fw4 и указанные в нём типы WAN.
-Убедись, что тестовые подсети и VLAN свободны.
-
-```text
-camotest → br-cm-lan → OpenWrt VM → br-cm-wan → VLAN 3903 → физический роутер → сервер
-                     ├─ cm4 (IPv4)
-                     └─ cm6 (IPv6) → DNS64 + Jool → TUN
-```
-
-```sh
-mkdir -p -m 700 .lab
-install -m 600 lab/local.env.example lab/local.env
-install -m 600 lab/profile.example .lab/profile
-```
-
-Укажи реальный SSH-алиас, Ethernet-порт, IP и порты в `lab/local.env`.
-Внеси тот же IP, порты и клиентские реквизиты в `.lab/profile`.
-Для полного теста оставь имена `primary`, `backup` и `alternate`.
-Только исходящий TCP гостевого WAN к выбранному серверу и портам разрешён на тестовом VLAN.
-Теги VLAN и MAC сами по себе не аутентифицируют клиента.
-
-```sh
-make up       # сборка, VM, временный VLAN, пакеты, профиль и проверки
-make confirm  # после проверки основного интернета с рабочей станции
-make matrix   # проверка трёх профилей, остановки, восстановления
-make client   # дополнительная проверка из пространства имён хоста
-make down
-```
-
-До подтверждения роутер удаляет временные изменения через 15 минут, рабочая
-станция через 20 минут. При ошибке используй `make down`. Перезагрузка физического
-роутера или перезапуск fw4 сбрасывают временные правила. При недоступности
-роутера локальная очистка выполняется через `lab/vm down` и
-`sudo bash lab/host-net down`. После восстановления связи выполни `lab/router down`.
-
-В проводном режиме LuCI гостя открывается на [192.168.77.1](https://192.168.77.1/).
-`make smoke` проверяет транспорт, `make tunnel` сравнивает фактический адрес выхода
-двух клиентов с настроенным адресом сервера. `make switch` проверяет прямой режим и
-возврат в VPN с сохранением ограничений VLAN.
-
-## Сборки GitHub
-
-На каждом push в main и pull request выполняется сборка APK и контейнера.
-На теге `vX.Y.Z` сборка публикует образ `ghcr.io/bavadim/camomux` с тегами `X.Y.Z` и `latest`, а APK, контрольные суммы и открытый ключ прикладывает к GitHub Release.
-Ключ подписи CI создаётся заново на runner,
-выпускается только открытая часть для проверки конкретной сборки. Локальные ключи,
-профили и файлы окружения для CI не требуются. Полный сетевой тест выполняется на локальном стенде.
+С устройства за роутером [проверьте внешний адрес](https://www.cloudflare.com/cdn-cgi/trace). В строке `ip=` должен быть адрес выхода VPS. В режиме **Automatic** при остановке VPN возможен прямой выход в интернет.

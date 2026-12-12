@@ -1,5 +1,0 @@
-#!/bin/sh
-# The lab owns its forwarding policy independently from CamoMux.
-[ "$ACTION" = add ] && [ "$INTERFACE" = cm-test0 ] || exit 0
-ip -4 route replace default dev cm-test0 table 771 metric 5
-ip -6 route replace 2000::/3 dev cm-test0 table 771 metric 5
