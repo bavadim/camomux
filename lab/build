@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
-# Build the two noarch packages in a pinned SDK. Sign with a local key or CI's key.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 sdk=$PWD/.lab/sdk
 [[ -s $sdk/.config ]] || lab/sdk
-mkdir -p dist
 exec 8>.lab/build.lock
 flock 8
+
+rsync -a --delete openwrt/ "$sdk/package/camomux/"
+(umask 022; make -C "$sdk" CONFIG_PACKAGE_camomux=m CONFIG_PACKAGE_luci-app-camomux=m \
+    package/camomux/{clean,compile} V=s) >.lab/build.log 2>&1 ||
+    { tail -25 .lab/build.log; exit 1; }
+
+mkdir -p dist
 key=${CAMOMUX_SIGN_KEY:-$PWD/.lab/developer.key}
 if [[ ! -s $key ]]; then
     [[ -z ${CAMOMUX_SIGN_KEY:-} ]] || { echo "Signing key missing" >&2; exit 1; }
@@ -14,22 +19,14 @@ if [[ ! -s $key ]]; then
 fi
 openssl rsa -in "$key" -pubout -out dist/camomux.pem 2>/dev/null
 apk="$sdk/staging_dir/host/bin/apk"
-packages=(camomux luci-app-camomux)
-for pkg in "${packages[@]}"; do
-    mkdir -p "$sdk/package/$pkg"
-    rsync -a --delete "openwrt/$pkg/" "$sdk/package/$pkg/"
+version=$(awk -F:= '/^PKG_VERSION:=/{v=$2} /^PKG_RELEASE:=/{print v "-r" $2}' openwrt/Makefile)
+for name in camomux luci-app-camomux; do
+    file="$name-$version.apk"
+    "$apk" adbdump "$sdk"/bin/packages/*/base/"$file" | grep 'arch: noarch' >/dev/null
+    rm -f "dist/$name-"[0-9]*.apk
+    cp "$sdk"/bin/packages/*/base/"$file" dist/
+    # Only the SDK's own unsigned build output goes to the signer.
+    "$apk" adbsign --allow-untrusted --sign-key "$key" "dist/$file"
 done
-: >.lab/build.log
-for pkg in "${packages[@]}"; do
-    (umask 022; make -C "$sdk" CONFIG_PACKAGE_camomux=m CONFIG_PACKAGE_luci-app-camomux=m \
-        "package/$pkg/clean" "package/$pkg/compile" V=s) >>.lab/build.log 2>&1 ||
-        { tail -25 .lab/build.log; exit 1; }
-    file=$(find "$sdk/bin" -name "$pkg-[0-9]*.apk" -print -quit)
-    test -s "$file"
-    rm -f "dist/$pkg-"*.apk
-    cp "$file" dist/
-    # Only the SDK's locally built input is unsigned. Verify everything distributed.
-    "$apk" adbsign --allow-untrusted --sign-key "$key" "dist/${file##*/}"
-    "$apk" --keys-dir "$PWD/dist" verify "dist/${file##*/}"
-done
+"$apk" --keys-dir "$PWD/dist" verify dist/*.apk
 (cd dist; sha256sum *.apk camomux.pem >SHA256SUMS)

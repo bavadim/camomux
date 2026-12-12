@@ -3,7 +3,7 @@
 Два пакета OpenWrt, один серверный контейнер и изолированный стенд для разработки.
 
 * `camomux` читает `/etc/config/camomux`, собирает JSON для sing-box, проверяет его и запускает службу через procd.
-* `luci-app-camomux` добавляет страницу **Network → CamoMux**. Здесь выбирают шлюз, настраивают профили, переключают VPN и импортируют список прямых подключений.
+* `luci-app-camomux` добавляет страницу **Network → CamoMux**. Здесь выбирают шлюз, настраивают профили, переключают VPN и импортируют список прямых подключений. При управлении через SSH достаточно пакета `camomux`.
 * Сервер одновременно обслуживает VLESS REALITY, Trojan и Shadowsocks. На роутере выбирается один активный профиль. Переключение ручное.
 
 Кнопки и индикаторы конкретной платы, DNS64, NAT64 и маршрутизация оверлейных сетей остаются в конфигурации площадки. Управление идёт через UCI. Интерфейсы REST и Clash не требуются.
@@ -13,7 +13,8 @@
 Образ рассчитан на Linux amd64. Docker запускает sing-box, Caddy и obfs-server без дополнительных capabilities. При выходе любой службы контейнер завершается, действует политика перезапуска Docker.
 
 ```sh
-docker build -t camomux:dev server
+image=ghcr.io/bavadim/camomux:0.1.1
+docker pull "$image"
 sudo install -d -m 700 /etc/camomux
 sudo install -m 600 server/server.env.example /etc/camomux/server.env
 sudoedit /etc/camomux/server.env
@@ -22,8 +23,8 @@ sudoedit /etc/camomux/server.env
 Команда `install` предназначена для первого запуска и перезапишет существующий файл. Для каждого сервера создай свои параметры. Закрытый ключ REALITY остаётся на сервере.
 
 ```sh
-docker run --rm --entrypoint sing-box camomux:dev generate reality-keypair
-docker run --rm --entrypoint sing-box camomux:dev generate uuid
+docker run --rm --entrypoint sing-box "$image" generate reality-keypair
+docker run --rm --entrypoint sing-box "$image" generate uuid
 openssl rand -hex 8
 openssl rand -hex 32  # отдельно для каждого пароля
 ```
@@ -36,11 +37,12 @@ openssl rand -hex 32  # отдельно для каждого пароля
 окружения, поскольку администратор Docker может прочитать секреты контейнера.
 
 ```sh
-sudo env CM_USER=65534:65534 VLESS_PORT=443 TROJAN_PORT=8443 SS_PORT=22002 server/run
+sudo env CM_IMAGE="$image" server/run
 sudo docker inspect --format '{{.State.Health.Status}}' camomux
 ```
 
-Перед запуском проверь доступность портов и сетевую политику Docker. По умолчанию порты публикуются на всех адресах. В переменные можно передать `IP:порт` для привязки к конкретному IPv4. `CM_DIR`, `CM_IMAGE` и `CM_NAME` переопределяют каталог файлов, имя образа и имя контейнера.
+Перед запуском проверь доступность портов и сетевую политику Docker. По умолчанию порты публикуются на всех адресах. В `VLESS_PORT`, `TROJAN_PORT` и `SS_PORT` можно передать `IP:порт` для привязки к конкретному IPv4. `CM_DIR`, `CM_IMAGE` и `CM_NAME` переопределяют каталог файлов, имя образа и имя контейнера.
+Для локальной разработки собери образ командой `docker build -t camomux:dev server`. Его использует `server/run` без `CM_IMAGE`.
 
 Для нативного исходящего IPv6 нужен маршрут на хосте и IPv6 внутри контейнера.
 Если стандартный bridge даёт только IPv4, подключи к работающему контейнеру
@@ -63,14 +65,10 @@ sudo docker network connect camomux-dual camomux
 
 ## OpenWrt
 
-Проверено на OpenWrt 25.12.6, sing-box 1.13.21, x86/64 и arm64. Оба APK имеют архитектуру `noarch`. Нужны LuCI, sing-box, kmod-tun и ucode с модулем UCI. Поддержка `obfs-local` встроена в [клиент sing-box](https://sing-box.sagernet.org/configuration/outbound/shadowsocks/).
+Проверено на OpenWrt 25.12.6, sing-box 1.13.21, x86/64 и arm64. Оба APK имеют архитектуру `noarch`. Нужны sing-box, kmod-tun и ucode с модулем UCI. Для веб-интерфейса потребуется LuCI. Поддержка `obfs-local` встроена в [клиент sing-box](https://sing-box.sagernet.org/configuration/outbound/shadowsocks/).
 
-```sh
-make build
-```
-
-В `dist/` появятся APK, открытый ключ проверки подписи и контрольные суммы.
-Проверь происхождение открытого ключа перед установкой. Для локальной сборки перенеси файлы на роутер по доверенному каналу, затем в каталоге этих файлов выполни команды ниже.
+Скачай оба APK, открытый ключ `camomux.pem` и `SHA256SUMS` из [одного выпуска](https://github.com/bavadim/camomux/releases/latest) или собери их командой `make build` в `dist/`.
+Проверь происхождение открытого ключа, перенеси файлы на роутер по доверенному каналу и выполни команды в каталоге с ними. Если нужен только основной пакет, в команде `add` укажи `./camomux-*.apk`.
 
 ```sh
 sha256sum -c SHA256SUMS
@@ -115,6 +113,7 @@ curl, Python 3, OpenSSL, util-linux, e2fsprogs, zstd, make, rsync и завис�
 make check
 make local   # отдельная VM, без доступа к физическому роутеру
 make smoke
+make test-apk  # проверка подписей, установки и удаления во временном каталоге гостя
 make ssh
 make down
 ```
@@ -167,12 +166,13 @@ make down
 
 В проводном режиме LuCI гостя открывается на [192.168.77.1](https://192.168.77.1/).
 `make smoke` проверяет транспорт, `make tunnel` сравнивает фактический адрес выхода
-двух клиентов с настроенным адресом сервера. `tests/switch` проверяет прямой режим и
+двух клиентов с настроенным адресом сервера. `make switch` проверяет прямой режим и
 возврат в VPN с сохранением ограничений VLAN.
 
 ## Сборки GitHub
 
 На каждом push в main и pull request выполняется сборка APK и контейнера.
-Теги вида `v*` создают GitHub Release. Ключ подписи CI создаётся заново на runner,
+На теге `vX.Y.Z` сборка публикует образ `ghcr.io/bavadim/camomux` с тегами `X.Y.Z` и `latest`, а APK, контрольные суммы и открытый ключ прикладывает к GitHub Release.
+Ключ подписи CI создаётся заново на runner,
 выпускается только открытая часть для проверки конкретной сборки. Локальные ключи,
 профили и файлы окружения для CI не требуются. Полный сетевой тест выполняется на локальном стенде.

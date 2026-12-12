@@ -35,27 +35,21 @@ return view.extend({
         proto.value('shadowsocks', 'Shadowsocks');
         proto.value('trojan', 'Trojan');
         proto.rmempty = false;
-        function field(key, label, datatype, secret) {
+        function field(key, label, ...protocols) {
             const f = peers.option(form.Value, key, label);
             f.rmempty = false;
-            if (datatype) f.datatype = datatype;
-            if (secret) f.password = true;
-            return f;
-        }
-        field('address', _('Server address'), 'ipaddr("nomask")');
-        field('port', _('TCP port'), 'port');
-        field('sni', _('Server name'), 'hostname');
-        function extra(key, label, protocols, secret) {
-            const f = field(key, label, null, secret);
-            f.modalonly = true;
+            if (protocols.length) f.modalonly = true;
             protocols.forEach(protocol => f.depends('protocol', protocol));
             return f;
         }
-        extra('uuid', 'UUID', ['vless'], true);
-        extra('public_key', _('REALITY public key'), ['vless']);
-        extra('short_id', _('Short ID'), ['vless'], true);
-        extra('password', _('Password'), ['trojan', 'shadowsocks'], true);
-        extra('pin', _('Optional SHA-256 public key pin'), ['trojan']).rmempty = true;
+        field('address', _('Server address')).datatype = 'ipaddr("nomask")';
+        field('port', _('TCP port')).datatype = 'port';
+        field('sni', _('Server name')).datatype = 'hostname';
+        field('uuid', 'UUID', 'vless').password = true;
+        field('public_key', _('REALITY public key'), 'vless');
+        field('short_id', _('Short ID'), 'vless').password = true;
+        field('password', _('Password'), 'trojan', 'shadowsocks').password = true;
+        field('pin', _('Optional SHA-256 public key pin'), 'trojan').rmempty = true;
 
         const routes = m.section(form.NamedSection, 'main', 'settings', _('Direct connections'));
         const bypass = routes.option(form.TextValue, 'bypass', _('Domains and masks'),

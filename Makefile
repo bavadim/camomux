@@ -1,15 +1,15 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: help local up confirm down ssh status packages smoke client sdk check test-apk reset build install tunnel matrix
+targets := local up confirm down ssh status reset build install packages sdk smoke client tunnel switch matrix check test-apk
+.PHONY: help $(targets)
 
 help:
-	@echo 'make local | up | smoke | confirm | status | client | ssh | build | install | tunnel | matrix | check | down'
+	@echo 'make $(targets)'
 
-local:
+local: build
 	lab/vm up local
 	lab/packages
-	lab/build
 	lab/install
 
 up:
@@ -43,21 +43,24 @@ ssh status reset:
 packages sdk build install:
 	lab/$@
 
-smoke tunnel matrix:
-	tests/$@
+smoke:
+	tests/smoke
+
+tunnel switch matrix:
+	tests/tunnel $@
 
 client:
 	sudo ip netns exec camotest runuser -u "$$(id -un)" -- curl -q --noproxy '*' -fsS --max-time 15 https://1.1.1.1/cdn-cgi/trace | grep '^ip='
 
 check:
 	@for file in lab/host-net lab/image lab/router lab/sdk lab/vm lab/build lab/install lab/setup lab/apply tests/* server/run server/start; do bash -n "$$file" || exit 1; done
-	@for file in lab/guest-defaults lab/router-net lab/segment lab/routes openwrt/camomux/files/etc/init.d/camomux; do sh -n "$$file" || exit 1; done
-	node --check openwrt/luci-app-camomux/files/www/luci-static/resources/view/camomux.js
-	jq -e . openwrt/luci-app-camomux/files/usr/share/*/*/*.json >/dev/null
+	@for file in lab/guest-defaults lab/router-net lab/segment lab/routes openwrt/camomux/etc/init.d/camomux; do sh -n "$$file" || exit 1; done
+	node --check openwrt/luci-app-camomux/www/luci-static/resources/view/camomux.js
+	jq -e . openwrt/luci-app-camomux/usr/share/*/*/*.json >/dev/null
 	jq -n -f server/config.jq >/dev/null
 	python3 -m py_compile lab/packages
 	git check-ignore -q lab/local.env
 	git check-ignore -q .lab/id_ed25519
 
-test-apk: sdk
-	tests/apk
+test-apk: build
+	lab/install --test

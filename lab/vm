@@ -74,6 +74,6 @@ case "${1:-status}" in
     status)
         systemctl --user is-active "$unit"
         cat "$state/mode"
-        guest_ssh -o 'RemoteCommand=cat /etc/openwrt_release | head -3; ip -4 route; df -h /' ;;
+        guest_ssh 'head -3 /etc/openwrt_release; ip -4 route; df -h /' ;;
     *) echo "Usage: lab/vm up [local|vlan] | down | reset | status | ssh [command]" >&2; exit 2 ;;
 esac
