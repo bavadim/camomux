@@ -6,6 +6,8 @@
 
 Нужны Linux **amd64**, [Docker](https://docs.docker.com/engine/install/), `curl`, `openssl`, домен с A-записью на VPS и [сертификат TLS](https://certbot.eff.org/instructions). По умолчанию контейнер занимает TCP-порты 443, 8443 и 22002.
 
+Если VPS не видит GHCR, перенесите на него [архив образа](https://github.com/bavadim/camomux/releases/download/v0.1.1/camomux-0.1.1-linux-amd64.tar.gz) и [контрольную сумму](https://github.com/bavadim/camomux/releases/download/v0.1.1/camomux-0.1.1-linux-amd64.tar.gz.sha256). Перед установкой выполните `sha256sum -c camomux-0.1.1-linux-amd64.tar.gz.sha256 && docker load -i camomux-0.1.1-linux-amd64.tar.gz`.
+
 Замените `vpn.example.org` своим доменом и выполните блок один раз в Bash от root. Он скопирует сертификат Certbot, создаст ключи и пароли и запустит [образ CamoMux](https://github.com/users/bavadim/packages/container/package/camomux).
 
 ```bash
