@@ -1,0 +1,8 @@
+/.lab/
+/.env
+/lab/local.env
+*.key
+*.pem
+*.qcow2
+*.img
+__pycache__/

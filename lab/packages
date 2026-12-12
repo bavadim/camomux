@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Supply signed packages to an isolated guest over its management SSH session."""
+import os
+import re
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+os.chdir(Path(__file__).resolve().parents[1])
+origin = "https://downloads.openwrt.org/releases/25.12.6"
+
+
+class Feed(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if ".." in self.path or not re.fullmatch(r"/[a-zA-Z0-9._+/-]+\.(adb|apk)", self.path):
+            return self.send_error(404)
+        data = subprocess.run(["curl", "-fsSL", "--retry", "2", "--max-time", "90",
+                               origin + self.path], stdout=subprocess.PIPE)
+        if data.returncode:
+            return self.send_error(502)
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data.stdout)))
+        self.end_headers()
+        self.wfile.write(data.stdout)
+
+
+with ThreadingHTTPServer(("127.0.0.1", 0), Feed) as feed:
+    threading.Thread(target=feed.serve_forever, daemon=True).start()
+    command = r"""
+        set -eu
+        repos=$(mktemp)
+        trap 'rm -f "$repos"' EXIT
+        sed -n 's|^https://downloads\.openwrt\.org/releases/25\.12\.6/|http://127.0.0.1:18777/|p' \
+            /etc/apk/repositories.d/distfeeds.list | grep -Ev '/(routing|telephony|video)/' > "$repos"
+        apk --repositories-file "$repos" --no-cache add sing-box curl ip-full tcpdump-mini kmod-tun
+        sing-box version
+    """
+    raise SystemExit(subprocess.call(["lab/vm", "feed", str(feed.server_port), command]))

@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Build the immutable guest base locally, without mounts, loop devices or root.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+mkdir -p .lab
+cd .lab
+exec 8>image.lock
+flock 8
+url=https://downloads.openwrt.org/releases/25.12.6/targets/x86/64/openwrt-25.12.6-x86-64-generic-ext4-combined.img.gz
+sha=f8538784d0288b4133a99ac2a68443e4922ffde6343e80df56a5882364b9d499
+if [[ ! -s base.raw ]]; then
+    if [[ ! -f openwrt.img.gz ]]; then
+        curl -fLSs --retry 3 "$url" -o image.part
+        echo "$sha  image.part" | sha256sum -c -
+        mv image.part openwrt.img.gz
+    fi
+    echo "$sha  openwrt.img.gz" | sha256sum -c -
+    [[ -s id_ed25519 ]] || ssh-keygen -q -t ed25519 -N '' -C camomux-lab -f id_ed25519
+    [[ -s luci-password ]] || openssl rand -hex 18 > luci-password
+    hash=$(openssl passwd -6 -stdin <luci-password)
+    sed "s#__PASSWORD_HASH__#$hash#" ../lab/guest-defaults >guest.init
+    gzip -dc openwrt.img.gz >base.part
+    # Verified for the pinned combined BIOS image. Keep the disk ID and GRUB.
+    start=33792
+    dd if=base.part of=root.part bs=1M iflag=skip_bytes skip=$((start*512)) status=none
+    truncate -s $((1024*1024*1024 - start*512)) root.part
+    e2fsck -pf root.part || test "$?" -eq 1
+    resize2fs root.part
+    debugfs -w -f - root.part <<'EOF'
+write id_ed25519.pub /etc/dropbear/authorized_keys
+set_inode_field /etc/dropbear/authorized_keys mode 0100600
+write guest.init /etc/uci-defaults/99-camomux
+set_inode_field /etc/uci-defaults/99-camomux mode 0100600
+EOF
+    debugfs -R 'cat /etc/dropbear/authorized_keys' root.part | cmp - id_ed25519.pub
+    debugfs -R 'cat /etc/uci-defaults/99-camomux' root.part | cmp - guest.init
+    truncate -s 1G base.part
+    echo ",$((2097152 - start))" | sfdisk --no-reread --no-tell-kernel -N 2 base.part >/dev/null
+    dd if=root.part of=base.part bs=1M oflag=seek_bytes seek=$((start*512)) conv=sparse,notrunc status=none
+    rm -f root.part guest.init
+    chmod 400 base.part
+    mv base.part base.raw
+fi
+if [[ ! -f guest.qcow2 ]]; then
+    qemu-img create -f qcow2 -F raw -b base.raw guest.qcow2
+fi

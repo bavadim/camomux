@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# OpenWrt SDK for guest APKs only. No package feeds or remote repositories needed.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+mkdir -p .lab
+cd .lab
+exec 8>sdk.lock
+flock 8
+url=https://downloads.openwrt.org/releases/25.12.6/targets/x86/64/openwrt-sdk-25.12.6-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+sha=1864152619092e781fa36a401960c8e9ae42d6a364c44ee5f0b197ca5f3c0fcc
+if [[ ! -d sdk ]]; then
+    curl -fsSL --retry 3 "$url" -o sdk.tar.zst
+    echo "$sha  sdk.tar.zst" | sha256sum -c -
+    mkdir -p sdk.tmp
+    tar --zstd -xf sdk.tar.zst --strip-components=1 -C sdk.tmp
+    mv sdk.tmp sdk
+    rm -f sdk.tar.zst
+fi
+cd sdk
+if [[ ! -f .config ]]; then
+    printf '%s\n' '# CONFIG_ALL is not set' '# CONFIG_ALL_KMODS is not set' \
+        '# CONFIG_ALL_NONSHARED is not set' >.config
+fi
+(umask 022; make defconfig)

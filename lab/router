@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Run only against the SSH alias explicitly selected in lab/local.env.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source lab/local.env
+case "${1:-}" in
+    up|status|confirm|down) ;;
+    *) echo 'Usage: lab/router up | status | confirm | down' >&2; exit 2 ;;
+esac
+[[ "$ROUTER" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && "$PORT" =~ ^[a-zA-Z0-9_.-]+$ ]]
+[[ "$GATEWAY" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+opts=(-T -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ConnectTimeout=8)
+if [[ -n ${ROUTER_IP:-} ]]; then opts+=(-o "HostName=$ROUTER_IP"); fi
+exec ssh "${opts[@]}" "$ROUTER" "sudo -n sh -s -- $1 $PORT $GATEWAY" < lab/router-net

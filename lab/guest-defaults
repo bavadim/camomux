@@ -1,0 +1,28 @@
+#!/bin/sh
+# Runs only on the first boot of the disposable x86-64 guest.
+set -e
+uci -q delete network.lan.ip6assign || true
+uci -q delete network.wan6 || true
+uci set network.lan.proto=static
+uci set network.lan.ipaddr=192.168.77.1
+uci set network.lan.netmask=255.255.255.0
+uci set network.wan=interface
+uci set network.wan.device=eth1
+uci set network.wan.proto=static
+uci set network.wan.ipaddr=10.77.0.3
+uci set network.wan.netmask=255.255.255.248
+uci set network.wan.gateway=10.77.0.1
+uci set network.wan.delegate=0
+uci set dhcp.lan.ignore=1
+uci set dhcp.lan.dhcpv6=disabled
+uci set dhcp.lan.ra=disabled
+uci set system.@system[0].hostname=camomux-lab
+uci set dropbear.@dropbear[0].PasswordAuth=off
+uci set dropbear.@dropbear[0].RootPasswordAuth=off
+uci set dropbear.@dropbear[0].Interface=lan
+# No direct LAN -> WAN forwarding, even while the test VPN is down.
+while uci -q get firewall.@forwarding[0] >/dev/null; do uci delete firewall.@forwarding[0]; done
+# Credentials are generated locally, never stored in git.
+sed -i 's#^root:[^:]*#root:__PASSWORD_HASH__#' /etc/shadow
+uci commit
+exit 0

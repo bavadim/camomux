@@ -1,0 +1,79 @@
+#!/bin/sh
+# Ephemeral OpenWrt setup. Does not reload fw4 or touch UCI or the default route.
+set -eu
+umask 077
+dir=/tmp/camomux-lab
+link=cm-test
+port=$2
+dest=$3
+
+status() {
+    ip -4 addr show dev "$link"
+    for chain in input forward; do
+        nft list chain inet fw4 "$chain" | grep 'comment "camomux-lab"'
+    done
+    if [ -f "$dir/confirmed" ]; then echo confirmed; else echo pending; fi
+}
+
+case "$1" in
+    down)
+        if [ -f "$dir/remove" ]; then sh "$dir/remove"; fi
+        exit 0 ;;
+    status) status; exit ;;
+    confirm)
+        status >/dev/null
+        test -f "$dir/remove"
+        touch "$dir/confirmed"
+        echo confirmed
+        exit ;;
+    up) ;;
+    *) exit 2 ;;
+esac
+
+test -d /sys/class/net/"$port"
+test ! -e /sys/class/net/"$link"
+test ! -e "$dir"
+if ip -4 route | grep -q '^10\.77\.0\.'; then echo 'Conflicting route' >&2; exit 1; fi
+if nft list table inet fw4 | grep -q 'comment "camomux-lab"'; then exit 1; fi
+wan=$(ip -4 route get "$dest" | awk 'NR==1 {for(i=1;i<NF;i++) if($i=="dev") print $(i+1)}')
+case "$wan" in br-wan|pppoe-*|pptp-*|wan) ;; *) echo "Unexpected WAN device $wan" >&2; exit 1 ;; esac
+command -v setsid >/dev/null
+mkdir -m 700 "$dir"
+cat > "$dir/remove" <<'REMOVE'
+set -eu
+dir=/tmp/camomux-lab
+if [ -e "$dir/owned" ] && [ -e /sys/class/net/cm-test ]; then ip link del cm-test; fi
+for chain in forward input; do
+    for handle in $(nft -a list chain inet fw4 "$chain" | awk '/comment "camomux-lab" # handle /{print $NF}'); do
+        nft delete rule inet fw4 "$chain" handle "$handle"
+    done
+done
+rm -f "$dir/owned" "$dir/rules" "$dir/confirmed" "$dir/token" "$dir/remove" "$dir/rollback.log"
+rmdir "$dir"
+REMOVE
+trap 'sh "$dir/remove"' EXIT
+token=$(cat /proc/sys/kernel/random/uuid)
+echo "$token" >"$dir/token"
+setsid sh -c '
+    sleep 900
+    dir=/tmp/camomux-lab
+    [ -f "$dir/confirmed" ] && exit 0
+    [ "$(cat "$dir/token" 2>/dev/null)" = "$1" ] && sh "$dir/remove"
+' sh "$token" </dev/null >"$dir/rollback.log" 2>&1 &
+# Insert in reverse order. Only the guest MAC and IP can reach the lab server.
+cat >"$dir/rules" <<EOF
+insert rule inet fw4 input iifname "$link" counter drop comment "camomux-lab"
+insert rule inet fw4 input iifname "$link" ip saddr { 10.77.0.2, 10.77.0.3 } ip daddr 10.77.0.1 icmp type echo-request counter accept comment "camomux-lab"
+insert rule inet fw4 forward iifname "$link" counter drop comment "camomux-lab"
+insert rule inet fw4 forward oifname "$link" ct state != { established, related } counter drop comment "camomux-lab"
+insert rule inet fw4 forward iifname "$link" oifname "$wan" ether saddr 52:54:00:77:00:33 ip saddr 10.77.0.3 ip daddr $dest tcp dport { 443, 8443, 22002 } counter accept comment "camomux-lab"
+EOF
+nft -c -f "$dir/rules"
+nft -f "$dir/rules"
+ip link add link "$port" name "$link" type vlan id 3903
+touch "$dir/owned"
+echo 1 > /proc/sys/net/ipv6/conf/"$link"/disable_ipv6
+ip addr add 10.77.0.1/29 dev "$link"
+ip link set "$link" up
+status
+trap - EXIT
